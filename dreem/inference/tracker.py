@@ -358,11 +358,15 @@ class Tracker:
             (instance.pose, instance.pred_track_id.item(), instance.crop.clone().cpu())
             for instance in query_frame.instances
         ]
-        nonquery_poses = [
+        # Every instance in the window, in the association matrix's flat order.
+        # `nonquery_poses` is taken from this by position (`nonquery_inds`) below,
+        # not by filtering on frame_id: a window can hold more than one frame with
+        # the query's frame_id, and a frame_id filter would then drop all of them,
+        # leaving `nonquery_poses` shorter than `last_inds` expects (IndexError).
+        window_poses = [
             (instance.pose, instance.pred_track_id.item(), instance.crop.clone().cpu())
-            for nonquery_frame in frames
-            if nonquery_frame.frame_id != query_frame.frame_id.item()
-            for instance in nonquery_frame.instances
+            for window_frame in frames
+            for instance in window_frame.instances
         ]
         enable_crop_saving = self.enable_crop_saving or is_pose_centroid_only(
             query_poses[0][0]
@@ -432,6 +436,7 @@ class Tracker:
         ]
 
         nonquery_inds = [i for i in range(total_instances) if i not in query_inds]
+        nonquery_poses = [window_poses[i] for i in nonquery_inds]
 
         # instead should we do model(nonquery_instances, query_instances)?
         asso_nonquery = asso_output[:, nonquery_inds]  # (n_query, n_nonquery)
