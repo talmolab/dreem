@@ -313,6 +313,38 @@ def test_tracker_center_dist_on_non_square_frames():
     assert np.allclose(center_dist_score, traj_score)
 
 
+def test_tracker_window_repeats_query_frame_id():
+    """Test tracking when the window already holds a frame with the query's id.
+
+    The query's pose lookup must line up with the association matrix's nonquery
+    columns, which exclude only the query's position in the window.
+    """
+    frames = []
+    for frame_id in [0, 1, 1]:
+        instances = [
+            Instance(
+                gt_track_id=j,
+                pred_track_id=-1,
+                bbox=torch.tensor([[40.0 * j, 40.0 * j, 40.0 * j + 5, 40.0 * j + 5]]),
+                crop=torch.rand(size=(1, 1, 64, 64)),
+            )
+            for j in range(2)
+        ]
+        frames.append(
+            Frame(
+                video_id=0,
+                frame_id=frame_id,
+                img_shape=(1, 128, 128),
+                instances=instances,
+            )
+        )
+
+    tracker = Tracker(overlap_thresh=0.01, decay_time=None, iou=None)
+    frames_pred = tracker(_small_tracking_transformer(), frames)
+
+    assert len(frames_pred[2].get_pred_track_ids()) == 2
+
+
 # @pytest.mark.parametrize("set_default_device", ["cpu"], indirect=True)
 def test_weight_iou():  # set_default_device
     """Test postprocessing methods.
