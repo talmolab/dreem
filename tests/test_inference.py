@@ -17,7 +17,7 @@ from dreem.inference.post_processing import (
     IOUWeighting,
     OrientationWeighting,
 )
-from dreem.inference.track import export_trajectories, run
+from dreem.inference.track import export_trajectories, run, track_sleap
 from dreem.inference.track_queue import TrackQueue
 from dreem.inference.tracker import aggregate_traj_score
 from dreem.io import Config, Frame, FrameFlagCode, Instance
@@ -446,6 +446,40 @@ def test_track(tmp_path, inference_config):
         len(list(out_dir.iterdir()))
         == len(os.listdir(cfg.cfg.dataset.test_dataset.dir.path)) / 2
     )
+
+
+def test_track_sleap_clip_starting_after_frame_0(tmp_path):
+    """Saving predictions works when a clip's first tracked frame is not frame 0."""
+    import sleap_io as sio
+
+    class _Predicts:
+        def predict(self, model, dataloader):
+            return [frames]
+
+    skeleton = sio.Skeleton(["a"])
+    frames = [
+        Frame(
+            video_id=0,
+            frame_id=t,
+            vid_file=str(tmp_path / "clip.mp4"),
+            img_shape=(1, 128, 128),
+            instances=[
+                Instance(
+                    gt_track_id=0,
+                    pred_track_id=0,
+                    bbox=torch.tensor([[10.0, 10.0, 15.0, 15.0]]),
+                    pose={"a": np.array([12.0, 12.0])},
+                    skeleton=skeleton,
+                    point_scores=np.array([1.0]),
+                )
+            ],
+        )
+        for t in (1, 2)
+    ]
+    labels, all_frames = track_sleap(None, _Predicts(), None, str(tmp_path), {})
+
+    assert [lf.frame_idx for lf in labels] == [1, 2]
+    assert len(all_frames) == 2
 
 
 def test_confidence_thresholding():
@@ -1352,6 +1386,54 @@ def test_on_test_end_native_output(tmp_path):
     assert len(tif_files) > 0, "Expected .tif file for CTC native output"
     assert len(csv_files) == 0, "Should not write CSV with output_format='native'"
     assert model.test_results["preds"] == []
+
+
+def test_on_test_end_slp_clip_starting_after_frame_0(tmp_path):
+    """Test that on_test_end saves a .slp when a clip's first frame is not frame 0."""
+    import sleap_io as sio
+
+    skeleton = sio.Skeleton(["a"])
+    vid_file = str(tmp_path / "clip.mp4")
+    frames_pred = [
+        Frame(
+            video_id=0,
+            frame_id=frame_id,
+            vid_file=vid_file,
+            img_shape=(1, 128, 128),
+            instances=[
+                Instance(
+                    gt_track_id=0,
+                    pred_track_id=0,
+                    bbox=torch.tensor([[10.0, 10.0, 15.0, 15.0]]),
+                    pose={"a": np.array([12.0, 12.0])},
+                    skeleton=skeleton,
+                    point_scores=np.array([1.0]),
+                )
+            ],
+        )
+        for frame_id in (14, 15)
+    ]
+
+    model = GTRRunner()
+    model.test_results["preds"] = frames_pred
+    model.test_results["save_path"] = str(tmp_path)
+    model.test_results["save_frame_meta"] = False
+    model.test_results["output_format"] = "native"
+    model.metrics["test"] = []
+
+    from unittest.mock import MagicMock, patch
+
+    # a plain MagicMock dataset is not a CellTrackingDataset, so the .slp branch runs
+    model._trainer = MagicMock()
+
+    with patch("dreem.inference.metrics.evaluate", return_value={}):
+        model.on_test_end()
+
+    slp_files = list(tmp_path.glob("*.dreem_inference.*.slp"))
+    assert len(slp_files) == 1
+    labels = sio.load_slp(str(slp_files[0]), open_videos=False)
+    assert [lf.frame_idx for lf in labels] == [14, 15]
+    assert labels.video.filename == vid_file
 
 
 def test_track_with_csv_output(tmp_path, inference_config):

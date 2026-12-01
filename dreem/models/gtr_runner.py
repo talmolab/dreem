@@ -487,13 +487,15 @@ class GTRRunner(LightningModule):
                 suggestions = []
                 logger.info(f"Saving inference results to {outpath}")
                 tracks = {}
+                # bind the video from the first prediction: a clip's labels can
+                # start after frame 0, so it may never see frame_id 0
+                first_video = preds[0].video
+                video = (
+                    sio.Video(first_video)
+                    if isinstance(first_video, str)
+                    else first_video
+                )
                 for frame in preds:
-                    if frame.frame_id.item() == 0:
-                        video = (
-                            sio.Video(frame.video)
-                            if isinstance(frame.video, str)
-                            else sio.Video
-                        )
                     if frame.has_flag(FrameFlagCode.LOW_CONFIDENCE):
                         suggestion = SuggestionFrame(
                             video=video, frame_idx=frame.frame_id.item()
