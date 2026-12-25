@@ -372,7 +372,7 @@ def masks_to_sleap_labels(
     """Convert a CTC mask stack to a sleap-io Labels object.
 
     Creates a single-node skeleton with a "centroid" node. For each frame and
-    track ID, creates a ``SegmentationMask`` from the binary mask and an
+    track ID, creates a ``UserSegmentationMask`` from the binary mask and an
     ``Instance`` positioned at the centroid.
 
     Args:
@@ -385,7 +385,6 @@ def masks_to_sleap_labels(
         A sleap-io Labels object with masks, instances, and tracks.
     """
     import sleap_io as sio
-    from sleap_io.model.mask import SegmentationMask
 
     if centroids is None:
         centroids = extract_centroids_from_masks(masks)
@@ -393,12 +392,12 @@ def masks_to_sleap_labels(
     skeleton = sio.Skeleton(nodes=["centroid"])
     tracks: dict[int, sio.Track] = {}
     labeled_frames: list[sio.LabeledFrame] = []
-    all_masks: list[SegmentationMask] = []
 
     for t in range(masks.shape[0]):
         frame_mask = masks[t]
         frame_centroids = centroids.get(t, {})
         instances: list[sio.Instance] = []
+        seg_masks: list[sio.UserSegmentationMask] = []
 
         for tid, (cx, cy) in frame_centroids.items():
             if tid not in tracks:
@@ -407,13 +406,9 @@ def masks_to_sleap_labels(
 
             # Create binary mask for this track
             binary_mask = (frame_mask == tid).astype(np.uint8)
-            seg_mask = SegmentationMask.from_numpy(
-                binary_mask,
-                video=video,
-                frame_idx=t,
-                track=track,
+            seg_masks.append(
+                sio.UserSegmentationMask.from_numpy(binary_mask, track=track)
             )
-            all_masks.append(seg_mask)
 
             # Create instance at centroid
             instance = sio.Instance.from_numpy(
@@ -427,6 +422,7 @@ def masks_to_sleap_labels(
             video=video if video is not None else sio.Video(""),
             frame_idx=t,
             instances=instances,
+            masks=seg_masks,
         )
         labeled_frames.append(lf)
 
@@ -434,7 +430,6 @@ def masks_to_sleap_labels(
         labeled_frames=labeled_frames,
         skeletons=[skeleton],
         tracks=list(tracks.values()),
-        masks=all_masks,
     )
     return labels
 
