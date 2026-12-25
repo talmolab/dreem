@@ -484,8 +484,10 @@ class Config:
         """Getter for datasets.
 
         Args:
-            mode: [None, "train", "test", "val"]. Indicates whether to use
-                train, val, or test params for dataset
+            mode: One of "train", "val" or "test". Selects the dataset section to
+                use, and is passed to the dataset unless that section sets `mode`
+                itself. Only "train" datasets shuffle the instances in each frame
+                and apply augmentations.
             label_files: path to label_files for override
             vid_files: path to vid_files for override
             overrides: overrides to apply to the dataset config
@@ -512,6 +514,10 @@ class Config:
             raise ValueError(
                 "`mode` must be one of ['train', 'val','test'], not '{mode}'"
             )
+
+        # the datasets default to "train", which shuffles and augments instances
+        if dataset_params.get("mode") is None:
+            dataset_params["mode"] = mode.lower()
 
         # input validation
         self.data_dirs = dataset_params.get("dir", {}).get("path", None)

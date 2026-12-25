@@ -52,8 +52,8 @@ class CellTrackingDataset(BaseDataset):
                   different data directories
             chunk: whether or not to chunk the dataset into batches
             clip_length: the number of frames in each chunk
-            mode: `train` or `val`. Determines whether this dataset is used for
-                training or validation. Currently doesn't affect dataset logic
+            mode: `train`, `val`, or `test`. Instances are shuffled within each
+                frame and augmentations are applied only in `train` mode.
             augmentations: An optional dict mapping augmentations to parameters.
                 The keys
                 should map directly to augmentation classes in albumentations. Example:
