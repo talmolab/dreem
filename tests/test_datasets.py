@@ -2,6 +2,7 @@
 
 import numpy as np
 import pytest
+import sleap_io as sio
 import torch
 from torch.utils.data import DataLoader
 
@@ -19,6 +20,7 @@ from dreem.datasets.data_utils import (
     crop_bbox,
     get_bbox,
     get_max_padding,
+    load_slp,
     scale_to_unit_range,
 )
 
@@ -1203,3 +1205,39 @@ def test_augmentations_differ_across_workers_and_epochs(cell_tracking):
 #     from tests.fixtures.datasets import cell_tracking
 #     cell_tracking_args = cell_tracking(("/root/vast/mustafa/dreem-experiments/src/dreem/tests/data/microscopy/cell_tracking"))
 #     test_cell_tracking_dataset(cell_tracking_args)
+
+
+def _save_slp(path, frame_idxs, empty_idxs=()):
+    """Save a one-animal .slp with poses at `frame_idxs` and none at `empty_idxs`."""
+    video = sio.Video("missing.mp4", open_backend=False)
+    skeleton = sio.Skeleton(["a", "b"])
+    track = sio.Track("0")
+    lfs = []
+    for t in sorted([*frame_idxs, *empty_idxs]):
+        lf = sio.LabeledFrame(video=video, frame_idx=t)
+        lf.append(sio.UserCentroid(x=1.0, y=2.0, track=track))
+        if t in frame_idxs:
+            points = np.array([[t, 1.0], [np.nan, np.nan]])
+            lf.append(sio.Instance.from_numpy(points, skeleton=skeleton, track=track))
+        lfs.append(lf)
+    sio.Labels(lfs).save(str(path), verbose=False)
+    return str(path)
+
+
+def test_load_slp_segments(tmp_path):
+    """Frames without poses are dropped and split the segments."""
+    path = _save_slp(tmp_path / "x.slp", [2, 3, 4, 10, 11, 20], empty_idxs=[0, 5, 12])
+
+    labels, segments = load_slp(path, open_videos=False)
+
+    assert [lf.frame_idx for lf in labels] == [2, 3, 4, 10, 11, 20]
+    assert segments == [(2, 4), (10, 11), (20, 20)]
+    assert labels[(labels.video, 10)].instances[0].numpy()[0, 0] == 10
+
+
+def test_load_slp_without_poses(tmp_path):
+    """A file with no pose instances raises instead of loading as empty."""
+    path = _save_slp(tmp_path / "x.slp", [], empty_idxs=[0, 1])
+
+    with pytest.raises(ValueError, match="No pose instances"):
+        load_slp(path, open_videos=False)

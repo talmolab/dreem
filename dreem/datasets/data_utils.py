@@ -14,25 +14,15 @@ import torch
 from albumentations.augmentations.dropout.transforms import BaseDropout
 from numpy.typing import ArrayLike
 from PIL import Image
-from sleap_io import LabeledFrame, Labels
-from sleap_io.io.slp import (
-    read_hdf5_attrs,
-    read_hdf5_dataset,
-    read_instances,
-    read_metadata,
-    read_points,
-    read_pred_points,
-    read_skeletons,
-    read_tracks,
-    read_videos,
-)
 from torchvision.transforms import functional as tvf
 
 from dreem.inference.boxes import Boxes
 
 
-def load_slp(labels_path: str, open_videos: bool = True) -> Labels:
-    """Read a SLEAP labels file.
+def load_slp(
+    labels_path: str, open_videos: bool = True
+) -> tuple[sio.Labels, list[tuple[int, int]]]:
+    """Read a SLEAP labels file and find its runs of consecutive labeled frames.
 
     Args:
         labels_path: A string path to the SLEAP labels file.
@@ -41,58 +31,27 @@ def load_slp(labels_path: str, open_videos: bool = True) -> Labels:
             when the video files are not available).
 
     Returns:
-        The processed `Labels` object.
+        A tuple of the `Labels` object, with only the frames that have pose
+        instances, and a list of inclusive `(start, end)` frame index ranges with
+        no gaps between labeled frames.
+
+    Raises:
+        ValueError: If no frame has a pose instance.
     """
-    tracks = read_tracks(labels_path)
-    videos = read_videos(labels_path, open_backend=open_videos)
-    skeletons = read_skeletons(labels_path)
-    points = read_points(labels_path)
-    pred_points = read_pred_points(labels_path)
-    format_id = read_hdf5_attrs(labels_path, "metadata", "format_id")
-    instances = read_instances(
-        labels_path, skeletons, tracks, points, pred_points, format_id
-    )
-    metadata = read_metadata(labels_path)
-    provenance = metadata.get("provenance", dict())
+    labels = sio.load_slp(str(labels_path), open_videos=open_videos)
+    labels.labeled_frames = [lf for lf in labels.labeled_frames if lf.instances]
+    if len(labels.labeled_frames) == 0:
+        raise ValueError(f"No pose instances found in {labels_path}.")
 
-    frames = read_hdf5_dataset(labels_path, "frames")
-    labeled_frames = []
     annotated_segments = []
-    curr_segment_start = frames[0][2]
-    curr_frame = curr_segment_start
-    # note that frames only contains frames with labelled instances, not all frames
-    for i, video_id, frame_idx, instance_id_start, instance_id_end in frames:
-        # if no instances, don't add this frame to the labeled frames
-        if len(instances[instance_id_start:instance_id_end]) == 0:
-            continue
-
-        labeled_frames.append(
-            LabeledFrame(
-                video=videos[video_id],
-                frame_idx=int(frame_idx),
-                instances=instances[instance_id_start:instance_id_end],
-            )
-        )
-        if frame_idx == curr_frame:
-            pass
-        elif frame_idx == curr_frame + 1:
-            curr_frame = frame_idx
-        elif frame_idx > curr_frame + 1:
-            annotated_segments.append((curr_segment_start, curr_frame))
-            curr_segment_start = frame_idx
-            curr_frame = frame_idx
-
-    # add last segment
-    annotated_segments.append((curr_segment_start, curr_frame))
-
-    labels = Labels(
-        labeled_frames=labeled_frames,
-        videos=videos,
-        skeletons=skeletons,
-        tracks=tracks,
-        provenance=provenance,
-    )
-    labels.provenance["filename"] = labels_path
+    start = end = labels.labeled_frames[0].frame_idx
+    for lf in labels.labeled_frames[1:]:
+        if lf.frame_idx > end + 1:
+            annotated_segments.append((start, end))
+            start = end = lf.frame_idx
+        elif lf.frame_idx == end + 1:
+            end = lf.frame_idx
+    annotated_segments.append((start, end))
 
     return labels, annotated_segments
 

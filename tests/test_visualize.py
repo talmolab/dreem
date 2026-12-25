@@ -231,6 +231,9 @@ class TestMasksToSleapLabels:
 
         # Should have 2 tracks * 2 frames = 4 masks
         assert len(labels.masks) == 4
+        for t, lf in enumerate(labels):
+            assert [mask.track.name for mask in lf.masks] == ["1", "2"]
+            np.testing.assert_array_equal(lf.masks[0].data, masks[t] == 1)
 
     def test_precomputed_centroids(self):
         """Test that precomputed centroids are used correctly."""
