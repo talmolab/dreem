@@ -4,10 +4,13 @@ import glob
 import shutil
 from pathlib import Path
 
+import numpy as np
 import pytest
 import torch
 from omegaconf import OmegaConf, open_dict
+from PIL import Image
 
+from dreem.datasets import SleapDataset
 from dreem.io import Config
 from dreem.io.config import _TRAINING_ONLY_CONFIG_SECTIONS
 from dreem.models import GlobalTrackingTransformer, GTRRunner
@@ -443,3 +446,121 @@ def test_sleap_normalize_image_ignores_checkpoint(two_flies):
         mode="test", label_files=[str(slp_file)], vid_files=[str(video_file)]
     )
     assert dataset.normalize_image
+
+
+def _dataset_config(data_type, sleap_data_dir, cell_tracking_data_dir, **params):
+    """Config with identical train/val/test sections for one kind of data."""
+    if data_type == "sleap":
+        section = {
+            "dir": {
+                "path": str(sleap_data_dir),
+                "labels_suffix": ".slp",
+                "vid_suffix": ".mp4",
+            },
+            "slp_files": [str(sleap_data_dir / "ten_zfish.slp")],
+            "video_files": [str(sleap_data_dir / "ten_zfish.mp4")],
+            "anchors": "centroid",
+        }
+    else:
+        section = {
+            "dir": {
+                "path": str(cell_tracking_data_dir),
+                "labels_suffix": ".tif",
+                "vid_suffix": ".tif",
+            },
+        }
+    section = {**section, "crop_size": 32, "chunk": True, "clip_length": 4, **params}
+    return Config(
+        OmegaConf.create(
+            {"dataset": {f"{m}_dataset": section for m in ("train", "val", "test")}}
+        )
+    )
+
+
+def _file_order(dataset):
+    """Ground truth track ids in each frame of the first clip, in file order."""
+    label_idx, frame_idx = dataset.get_indices(0)
+    if isinstance(dataset, SleapDataset):
+        labels = dataset.labels[label_idx]
+        return [
+            [
+                labels.tracks.index(inst.track)
+                for inst in labels[(labels.video, int(i))].instances
+                if not np.isnan(inst.numpy()).all()
+            ]
+            for i in frame_idx
+        ]
+    # CTC detections are read from the label mask in order of label value
+    masks = [
+        np.array(Image.open(dataset.gt_list[label_idx][int(i)])) for i in frame_idx
+    ]
+    return [[int(v) for v in np.unique(mask) if v != 0] for mask in masks]
+
+
+def _loaded_order(dataset):
+    """Ground truth track ids in each frame of the first clip, as loaded."""
+    return [frame.get_gt_track_ids().int().tolist() for frame in dataset[0]]
+
+
+@pytest.mark.parametrize("data_type", ["sleap", "ctc"])
+def test_get_dataset_only_shuffles_train(
+    data_type, sleap_data_dir, cell_tracking_data_dir
+):
+    """Val and test datasets keep the file's instance order; train shuffles it."""
+    np.random.seed(0)
+    cfg = _dataset_config(data_type, sleap_data_dir, cell_tracking_data_dir)
+
+    for mode in ("val", "test", "TEST"):
+        dataset = cfg.get_dataset(mode=mode)
+        assert dataset.mode == mode.lower()
+        assert _loaded_order(dataset) == _file_order(dataset)
+
+    dataset = cfg.get_dataset(mode="train")
+    assert dataset.mode == "train"
+    loaded, expected = _loaded_order(dataset), _file_order(dataset)
+    assert loaded != expected
+    assert [sorted(ids) for ids in loaded] == [sorted(ids) for ids in expected]
+
+
+@pytest.mark.parametrize("data_type", ["sleap", "ctc"])
+def test_get_dataset_only_augments_train(
+    data_type, sleap_data_dir, cell_tracking_data_dir
+):
+    """Augmentations listed in a val or test section are not applied."""
+    dirs = (sleap_data_dir, cell_tracking_data_dir)
+    plain = _dataset_config(data_type, *dirs)
+    augmented = _dataset_config(
+        data_type,
+        *dirs,
+        augmentations={
+            "HorizontalFlip": {"p": 1.0},
+            "InstanceDropout": {"p": 1.0, "n": 1},
+            "NodeDropout": {"p": 1.0, "n": 1},
+        },
+    )
+
+    for mode in ("val", "test"):
+        dataset = augmented.get_dataset(mode=mode)
+        assert dataset.augmentations is None
+        for frame, expected in zip(dataset[0], plain.get_dataset(mode=mode)[0]):
+            assert len(frame.instances) == len(expected.instances)
+            assert torch.equal(frame.get_bboxes(), expected.get_bboxes())
+            assert torch.equal(frame.get_crops(), expected.get_crops())
+
+    dataset = augmented.get_dataset(mode="train")
+    assert dataset.augmentations is not None
+    assert dataset.instance_dropout == {"p": 1.0, "n": 1}
+
+
+@pytest.mark.parametrize("data_type", ["sleap", "ctc"])
+def test_get_dataset_explicit_mode_wins(
+    data_type, sleap_data_dir, cell_tracking_data_dir
+):
+    """A `mode` set in the dataset section overrides the one it is loaded for."""
+    dirs = (sleap_data_dir, cell_tracking_data_dir)
+    cfg = _dataset_config(data_type, *dirs, mode="train")
+    assert cfg.get_dataset(mode="val").mode == "train"
+
+    # null means unset
+    cfg = _dataset_config(data_type, *dirs, mode=None)
+    assert cfg.get_dataset(mode="val").mode == "val"

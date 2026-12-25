@@ -137,7 +137,7 @@ When both lists are given they are paired by position and must be the same lengt
   * List: Multiple node names to use as crop centers.
   * Integer: Number of anchors to randomly select.
 * `padding` (`int`): Amount of padding added to each side of the bounding box (default: 0).
-* `mode` (`str`): Dataset mode. Options: `"train"` or `"val"` (determines usage).
+* `mode` (`str`): Dataset mode. Options: `"train"`, `"val"`, or `"test"`. Only `"train"` shuffles the instances within each frame and applies `augmentations`. Defaults to the section the dataset is defined in (e.g. `"val"` for `val_dataset`), so it normally doesn't need to be set; an explicit value overrides that.
 * `handle_missing` (`str`): How to handle missing anchor nodes. Options: `"drop"`, `"ignore"`, or `"centroid"` (only for SleapDataset).
 * `normalize_image` (`bool`): Whether to scale images to `[0, 1]` (default: `true`). For CTC data, 16-bit frames are min-max scaled to 8 bits first. CTC crops were in `[0, 255]` before this option existed, so set it to `false` only to fine-tune a checkpoint trained that way. The value is recorded in the checkpoint so inference uses the same scale.
 
@@ -158,7 +158,7 @@ augmentations:
 
 For all datasets (`SleapDataset`, `MicroscopyDataset`, `CellTrackingDataset`), spatial augmentations (e.g. `Rotate`, `Affine`, flips, crops) are drawn once per clip and applied identically to every frame in it, so each instance keeps a coherent trajectory. In the example above, the whole clip is either rotated by one random angle or not rotated at all. Pixel-level augmentations (e.g. `MotionBlur`, `RandomBrightnessContrast`) and dropout augmentations (e.g. `CoarseDropout`) are drawn per frame, and run before the spatial ones.
 
-> **Note**: Augmentations are typically only used for training datasets, not validation or test.
+> **Note**: Augmentations are only applied to training datasets. Any listed under `val_dataset` or `test_dataset` are ignored, unless that section sets `mode: "train"`.
 
 ## Dataloader Configuration
 
@@ -406,7 +406,7 @@ dataset:
       # str: File extension for video files
       vid_suffix: <str>
     
-    # dict: Augmentations (typically only for training)
+    # dict: Augmentations (only applied for training)
     augmentations: <dict>
       # Example augmentations (keys must match Albumentations class names)
     #   GaussianBlur:
@@ -423,7 +423,7 @@ dataset:
       #   p: <float>
   
   val_dataset:
-    # Same structure as train_dataset (typically no augmentations)
+    # Same structure as train_dataset (augmentations are ignored)
     ...
 
 # Dataloader configuration
